@@ -1,0 +1,8 @@
+[package]
+name = "elentium/wire"
+version = "0.0.1"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+license = "Apache-2.0"
+authors = ["IAMNOTULTRA3"]
+description = "ECS-based BindableEvent + BindableFunction implementation library for Roblox"

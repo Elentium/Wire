@@ -1,0 +1,310 @@
+--[[
+    Wire V0.0.1 [by IAMNOTULTRA3]
+    ECS-based BindableEvent + BindableFunction implementation library for Roblox
+
+	Recommendations:
+	- Use `fireAsync` only for connections that yield, if they do not yield, use `fire` instead as it is way more performant
+	- If you `fire` unsafe connections(connections that can error), make sure they use pcall to prevent the entire operation from crashing
+
+	Benchmark comparasion(Wire, Goodsignal, SignalPlus, Fastsignal):
+	Fire Test (100000 iterations):
+		Wire:       0.490325 s
+		SignalPlus: 0.587276 s
+		GoodSignal: 0.551632 s
+		FastSignal: 0.677434 s
+	Disconnect Test (1000 items):
+		Wire:       0.000069 s
+		SignalPlus: 0.000075 s
+		GoodSignal: 0.015541 s
+		FastSignal: 0.000094 s
+
+
+	GITHUB: "https://github.com/Elentium/Wire"
+	WALLY: "elentium/wire@0.0.1"
+]]
+--!strict
+--!optimize 2
+-- // Constants \\ --
+local THREAD_SPAWN = task.spawn -- task.spawn | task.defer | coroutine.resume(fastest but unsafe)
+
+-- // Types \\ --
+type Function<PARAMS... = (), RETURNS... = ()> = (PARAMS...) -> RETURNS...
+
+export type WireConnection = {
+	--[[
+        [1] = fn: Function<...any, ()>,
+        [2] = next: WireConnection?,
+        [3] = prev: WireConnection?,
+        [4] = signalEntityID: number,
+    ]]
+	[number]: any,
+	disconnect: (self: WireConnection) -> (),
+}
+
+export type Wire = {
+	-- // constructors
+	signal: () -> number,
+	request: (callback: Function<...any, ...any>?) -> number,
+
+	-- // signal methods
+	connect: (entityID: number, callback: Function<...any, ()>) -> WireConnection,
+	connectParallel: (entityID: number, callback: (...any) -> ()) -> WireConnection,
+	once: (entityID: number, callback: Function<...any, ()>) -> WireConnection,
+	onceParallel: (entityID: number, callback: Function<...any, ()>) -> WireConnection,
+	fire: (entityID: number, ...any) -> (),
+	fireAsync: (entityID: number, ...any) -> (),
+	await: (entityID: number) -> ...any,
+	disconnectAll: (entityID: number) -> (),
+
+	-- // request methods
+	invoke: (entityID: number, ...any) -> (),
+	onInvoke: (entityID: number, callback: Function<...any, ...any>) -> (),
+	destroyRequest: (entityID: number) -> (),
+}
+
+-- // Static \\ --
+local Wire = {}
+local SignalHeads: { [number]: WireConnection? } = {}
+local Requests: { [number]: Function<...any, ...any> } = {}
+local Entities = 0
+local FreeThread: thread? = nil
+
+-- // Globals Localization \\ --
+local desynchronize = task.desynchronize
+local synchronize = task.synchronize
+local coroutineRunning = coroutine.running
+local coroutineYield = coroutine.yield
+local coroutineStatus = coroutine.status
+local coroutineCreate = coroutine.create
+local coroutineResume = coroutine.resume
+local taskSpawn = task.spawn
+
+-- // Functions \\ --
+local function AcquireThreadAndCallHandler(fn: Function<...any, ()>, thread: thread, ...: any): ()
+	fn(...)
+	FreeThread = thread
+end
+
+local function RunnerThread(): ()
+	while true do
+		AcquireThreadAndCallHandler(coroutine.yield())
+	end
+end
+
+local function ConnectionDisconnector(self: WireConnection): ()
+	local next = self[2]
+	local prev = self[3]
+	if next then
+		-- next.prev = prev
+		next[3] = prev
+	end
+	if prev then
+		-- prev.next = next
+		prev[2] = next
+	else
+		-- head = next
+		SignalHeads[self[4]] = next
+	end
+
+	self[1] = nil
+	self[2] = nil
+	self[3] = nil
+	self[4] = nil
+end
+
+local function createConnection(entityID: number, callback: Function<...any, ()>): WireConnection
+	local connection: WireConnection = {
+		[1] = callback,
+		[2] = nil,
+		[3] = nil,
+		[4] = entityID,
+	} :: WireConnection
+	connection.disconnect = ConnectionDisconnector
+
+	local signalHead = SignalHeads[entityID]
+
+	if signalHead then
+		-- connection.next = head
+		connection[2] = signalHead
+		-- head.prev = connection
+		signalHead[3] = connection
+	end
+	-- head = connection
+	SignalHeads[entityID] = connection
+
+	return connection
+end
+
+-- // API \\ --
+--[[
+	@description creates a new entity ID for signals
+	@returns the new entity ID
+]]
+function Wire.signal(): number
+	Entities += 1
+	return Entities
+end
+
+--[[
+	@description creates a new entity ID for requests and stores the callback for later invocation
+	@optional @param callback: Function<...any, ...any> the callback to be called when the request is invoked
+	@returns the new entity ID
+]]
+function Wire.request(callback: Function<...any, ...any>?): number
+	Entities += 1
+	Requests[Entities] = callback
+	return Entities
+end
+
+--[[
+	@description creates a new connection to a signal
+	@param entityID: number the entity ID of the signal
+	@param callback: Function<...any, ()> the callback to be called when the signal is fired
+	@returns the new connection
+]]
+Wire.connect = createConnection
+
+--[[
+	@description creates a new connection to a signal that will run in parallel
+	@param entityID: number the entity ID of the signal
+	@param callback: (...any) -> () the callback to be called when the signal is fired
+	@returns the new connection
+]]
+function Wire.connectParallel(entityID: number, callback: (...any) -> ()): WireConnection
+	return createConnection(entityID, function(...: any): ()
+		desynchronize()
+		callback(...)
+		synchronize()
+	end)
+end
+
+--[[
+	@description creates a new connection to a signal that will be called only once (auto disconnects after signal is fired)
+	@param entityID: number the entity ID of the signal
+	@param callback: Function<...any, ()> the callback to be called when the signal is fired
+	@returns the new connection
+]]
+function Wire.once(entityID: number, callback: Function<...any, ()>): WireConnection
+	local connection: WireConnection
+	connection = createConnection(entityID, function(...): ()
+		callback(...)
+		connection:disconnect()
+	end)
+	return connection
+end
+
+--[[
+	@description creates a new connection to a signal that will run in parallel and be called only once (auto disconnects after signal is fired)
+	@param entityID: number the entity ID of the signal
+	@param callback: Function<...any, ()> the callback to be called when the signal is fired
+	@returns the new connection
+]]
+function Wire.onceParallel(entityID: number, callback: Function<...any, ()>): WireConnection
+	local connection: WireConnection
+	connection = createConnection(entityID, function(...): ()
+		desynchronize()
+		callback(...)
+		synchronize()
+		connection:disconnect()
+	end)
+	return connection
+end
+
+--[[
+	@description awaits for a signal to be fired and returns the result
+	@param entityID: number the entity ID of the signal
+	@returns the result of the signal
+]]
+function Wire.await(entityID: number): ...any
+	local co = coroutineRunning()
+	Wire.once(entityID, function(...: any): ()
+		if coroutineStatus(co) == "suspended" then
+			taskSpawn(co, ...)
+		end
+	end)
+	return coroutineYield()
+end
+
+--[[
+	@description calls all connections listeners sequentially
+	@param entityID: number the entity ID of the signal
+	@param ...: any the arguments to be passed to the signal
+	@returns nothing
+]]
+function Wire.fire(entityID: number, ...: any): ()
+	local current = SignalHeads[entityID]
+	while current do
+		local next = current[2]
+		-- current.callback(...)
+		current[1](...)
+		-- current = current.next
+		current = next
+	end
+end
+
+--[[
+	@description calls all connections listeners in a separate coroutine thread
+	@param entityID: number the entity ID of the signal
+	@param ...: any the arguments to be passed to the signal
+	@returns nothing
+]]
+function Wire.fireAsync(entityID: number, ...: any): ()
+	local current = SignalHeads[entityID]
+	while current do
+		local thread = FreeThread :: thread
+		if not thread then
+			thread = coroutineCreate(RunnerThread)
+			coroutineResume(thread :: thread)
+		end
+		FreeThread = nil
+		-- THREAD_SPAWN(FreeThread :: thread, current.callback, ...)
+		THREAD_SPAWN(thread, current[1], thread, ...)
+		-- current = current.next
+		current = current[2]
+	end
+end
+
+--[[
+	@description disconnects all connections from a signal, can also act as a destructor for the signal
+	@param entityID: number the entity ID of the signal
+	@returns nothing
+]]
+function Wire.disconnectAll(entityID: number): ()
+	SignalHeads[entityID] = nil
+end
+
+--[[
+	@description sets a new callback for a request
+	@param entityID: number the entity ID of the request
+	@param callback: Function<...any, ...any> the new callback
+	@returns nothing
+]]
+function Wire.onInvoke(entityID: number, callback: Function<...any, ...any>): ()
+	Requests[entityID] = callback
+end
+
+--[[
+	@description invokes a request and returns the result
+	@param entityID: number the entity ID of the request
+	@param ...: any the arguments to be passed to the request
+	@returns the result of the request
+]]
+function Wire.invoke(entityID: number, ...: any): ...any
+	local request = Requests[entityID]
+	if not request then
+		error(`Invoke handler does not exist for entity ID: {entityID}`)
+	end
+
+	return request(...)
+end
+
+--[[
+	@description destroys a request and removes the callback from the requests table
+	@param entityID: number the entity ID of the request
+	@returns nothing
+]]
+function Wire.destroyRequest(entityID: number): ()
+	Requests[entityID] = nil
+end
+
+return Wire :: Wire
