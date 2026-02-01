@@ -1,7 +1,7 @@
 # Wire
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square" alt="License" /></a>
-  <a href="https://wally.run/package/elentium/wire"><img src="https://img.shields.io/badge/📦_Wally-elentium%wire-00b4ab?style=flat-square" alt="Wally"/></a>
+  <a href="https://wally.run/package/elentium/wire"><img src="https://img.shields.io/badge/📦_Wally-elentium/wire-00b4ab?style=flat-square" alt="Wally"/></a>
 </p>
 
 <p align="center">
