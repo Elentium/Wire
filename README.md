@@ -31,7 +31,7 @@ Wire = "elentium/wire@0.0.1"
 
 ### Manual
 
-Copy `src/init.luau` into your project's shared modules.
+install the roblox-direct/Wire.rbxm and insert in studio
 
 ## Quick Start
 

@@ -6,3 +6,4 @@ realm = "shared"
 license = "Apache-2.0"
 authors = ["IAMNOTULTRA3"]
 description = "ECS-based BindableEvent + BindableFunction implementation library for Roblox"
+exclude = ["roblox-direct"]
