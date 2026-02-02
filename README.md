@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>A high-performance, ECS-based signal and request library for Roblox. Wire provides lightweight alternatives to `BindableEvent` and `BindableFunction` with superior performance and a clean, functional API.
+  <strong>A high-performance, signal and request library for Roblox. Wire provides lightweight alternatives to `BindableEvent` and `BindableFunction` with superior performance and a clean, functional API.
 </strong>
 </p>
 
@@ -19,6 +19,7 @@
 - **Dual Paradigm** — Both event-style signals and RPC-style requests
 - **Type-Safe** — Full Luau strict mode with exported types
 - **Zero Dependencies** — Pure Luau implementation
+- **Memory-Efficient** — Instead of creating a table & using metatables for every signal object, it simply creates an ID and only stores head & tail connections when needed
 
 ## Installation
 
@@ -26,7 +27,7 @@
 
 ```toml
 [dependencies]
-Wire = "elentium/wire@0.0.2"
+Wire = "elentium/wire@3"
 ```
 
 ### Manual
@@ -114,6 +115,15 @@ Wire.fire(MySignal, "arg1", "arg2", 123)
 ```
 
 > **Recommended** for non-yielding callbacks. Most performant option.
+
+#### `Wire.fireSafe(entityID, ...) -> ()`
+Fires a signal synchronously. All callbacks are wrapped in `pcall` and are executed sequentially in the current thread.
+
+```luau
+Wire.fire(MySignal, "arg1", "arg2", 123)
+```
+
+> **Recommended** for non-yielding callbacks that can error and you do not want it to stop other connections.
 
 #### `Wire.fireAsync(entityID, ...) -> ()`
 Fires a signal asynchronously. Each callback runs in its own coroutine.
@@ -245,4 +255,4 @@ Apache-2.0 — See [LICENSE](LICENSE) for details.
 ## Links
 
 - **GitHub**: https://github.com/Elentium/Wire
-- **Wally**: `elentium/wire@0.0.2`
+- **Wally**: `elentium/wire@0.0.3`

@@ -1,10 +1,10 @@
 --[[
-    Wire V0.0.2 [by IAMNOTULTRA3]
-    ECS-based BindableEvent + BindableFunction implementation library for Roblox
+    Wire V0.0.3 [by IAMNOTULTRA3]
+    BindableEvent + BindableFunction implementation library for Roblox
 
 	Recommendations:
 	- Use `fireAsync` only for connections that yield, if they do not yield, use `fire` instead as it is way more performant
-	- If you `fire` unsafe connections(connections that can error), make sure they use pcall to prevent the entire operation from crashing
+	- Use `fireSafe` to call connections that can error, it will not crash the entire operation but will warn you about the error
 
 	Benchmark comparasion(Wire, Goodsignal, SignalPlus, Fastsignal):
 	Fire Test (100000 iterations):
@@ -20,7 +20,7 @@
 
 
 	GITHUB: "https://github.com/Elentium/Wire"
-	WALLY: "elentium/wire@0.0.2"
+	WALLY: "elentium/wire@0.0.3"
 ]]
 --!strict
 --!optimize 2
@@ -54,6 +54,7 @@ export type Wire = {
 	onceParallel: (entityID: number, callback: Function<...any, ()>) -> WireConnection,
 	fire: (entityID: number, ...any) -> (),
 	fireAsync: (entityID: number, ...any) -> (),
+	fireSafe: (entityID: number, ...any) -> (),
 	await: (entityID: number) -> ...any,
 	disconnectAll: (entityID: number) -> (),
 
@@ -259,6 +260,7 @@ end
 function Wire.fireAsync(entityID: number, ...: any): ()
 	local current = SignalHeads[entityID]
 	while current do
+		-- if current.connected then
 		if current[5] then
 			local thread = FreeThread :: thread
 			if not thread then
@@ -275,12 +277,34 @@ function Wire.fireAsync(entityID: number, ...: any): ()
 end
 
 --[[
+	@description calls all connections listeners sequentially
+	@param entityID: number the entity ID of the signal
+	@param ...: any the arguments to be passed to the signal
+	@returns nothing
+]]
+function Wire.fireSafe(entityID: number, ...: any): ()
+	local current = SignalHeads[entityID]
+	while current do
+		-- if current.connected then
+		if current[5] then
+			local success, err = pcall(current[1], ...)
+			if not success then
+				warn(`Error calling connection callback {entityID}: {err}, traceback: {debug.traceback()}`)
+			end
+		end
+		-- current = current.next
+		current = current[2]
+	end
+end
+
+--[[
 	@description disconnects all connections from a signal, can also act as a destructor for the signal
 	@param entityID: number the entity ID of the signal
 	@returns nothing
 ]]
 function Wire.disconnectAll(entityID: number): ()
 	SignalHeads[entityID] = nil
+	SignalTails[entityID] = nil
 end
 
 --[[
