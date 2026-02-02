@@ -26,7 +26,7 @@
 
 ```toml
 [dependencies]
-Wire = "elentium/wire@0.0.1"
+Wire = "elentium/wire@0.0.2"
 ```
 
 ### Manual
@@ -245,4 +245,4 @@ Apache-2.0 — See [LICENSE](LICENSE) for details.
 ## Links
 
 - **GitHub**: https://github.com/Elentium/Wire
-- **Wally**: `elentium/wire@0.0.1`
+- **Wally**: `elentium/wire@0.0.2`

@@ -1,5 +1,5 @@
 --[[
-    Wire V0.0.1 [by IAMNOTULTRA3]
+    Wire V0.0.2 [by IAMNOTULTRA3]
     ECS-based BindableEvent + BindableFunction implementation library for Roblox
 
 	Recommendations:
@@ -20,7 +20,7 @@
 
 
 	GITHUB: "https://github.com/Elentium/Wire"
-	WALLY: "elentium/wire@0.0.1"
+	WALLY: "elentium/wire@0.0.2"
 ]]
 --!strict
 --!optimize 2
@@ -36,6 +36,7 @@ export type WireConnection = {
         [2] = next: WireConnection?,
         [3] = prev: WireConnection?,
         [4] = signalEntityID: number,
+		[5] = connected: boolean
     ]]
 	[number]: any,
 	disconnect: (self: WireConnection) -> (),
@@ -65,6 +66,7 @@ export type Wire = {
 -- // Static \\ --
 local Wire = {}
 local SignalHeads: { [number]: WireConnection? } = {}
+local SignalTails: { [number]: WireConnection? } = {}
 local Requests: { [number]: Function<...any, ...any> } = {}
 local Entities = 0
 local FreeThread: thread? = nil
@@ -92,11 +94,15 @@ local function RunnerThread(): ()
 end
 
 local function ConnectionDisconnector(self: WireConnection): ()
+	self[5] = false
+
 	local next = self[2]
 	local prev = self[3]
 	if next then
 		-- next.prev = prev
 		next[3] = prev
+	else
+		SignalTails[self[4]] = prev
 	end
 	if prev then
 		-- prev.next = next
@@ -105,11 +111,6 @@ local function ConnectionDisconnector(self: WireConnection): ()
 		-- head = next
 		SignalHeads[self[4]] = next
 	end
-
-	self[1] = nil
-	self[2] = nil
-	self[3] = nil
-	self[4] = nil
 end
 
 local function createConnection(entityID: number, callback: Function<...any, ()>): WireConnection
@@ -118,19 +119,24 @@ local function createConnection(entityID: number, callback: Function<...any, ()>
 		[2] = nil,
 		[3] = nil,
 		[4] = entityID,
+		[5] = true,
 	} :: WireConnection
 	connection.disconnect = ConnectionDisconnector
 
 	local signalHead = SignalHeads[entityID]
+	local signalTail = SignalTails[entityID]
 
-	if signalHead then
-		-- connection.next = head
-		connection[2] = signalHead
-		-- head.prev = connection
-		signalHead[3] = connection
+	if not signalHead then
+		-- head = connection
+		SignalHeads[entityID] = connection
 	end
-	-- head = connection
-	SignalHeads[entityID] = connection
+	if signalTail then
+		-- tail.next = connection
+		signalTail[2] = connection
+		-- connection.prev = tail
+		connection[3] = signalTail
+	end
+	SignalTails[entityID] = connection
 
 	return connection
 end
@@ -234,11 +240,13 @@ end
 function Wire.fire(entityID: number, ...: any): ()
 	local current = SignalHeads[entityID]
 	while current do
-		local next = current[2]
-		-- current.callback(...)
-		current[1](...)
+		-- if current.connected then
+		if current[5] then
+			-- current.callback(...)
+			current[1](...)
+		end
 		-- current = current.next
-		current = next
+		current = current[2]
 	end
 end
 
@@ -251,14 +259,16 @@ end
 function Wire.fireAsync(entityID: number, ...: any): ()
 	local current = SignalHeads[entityID]
 	while current do
-		local thread = FreeThread :: thread
-		if not thread then
-			thread = coroutineCreate(RunnerThread)
-			coroutineResume(thread :: thread)
+		if current[5] then
+			local thread = FreeThread :: thread
+			if not thread then
+				thread = coroutineCreate(RunnerThread)
+				coroutineResume(thread :: thread)
+			end
+			FreeThread = nil
+			-- THREAD_SPAWN(FreeThread :: thread, current.callback, ...)
+			THREAD_SPAWN(thread, current[1], thread, ...)
 		end
-		FreeThread = nil
-		-- THREAD_SPAWN(FreeThread :: thread, current.callback, ...)
-		THREAD_SPAWN(thread, current[1], thread, ...)
 		-- current = current.next
 		current = current[2]
 	end
