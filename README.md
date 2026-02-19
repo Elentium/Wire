@@ -27,7 +27,7 @@
 
 ```toml
 [dependencies]
-Wire = "elentium/wire@3"
+Wire = "elentium/wire@0.0.3"
 ```
 
 ### Manual
