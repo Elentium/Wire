@@ -255,4 +255,4 @@ Apache-2.0 — See [LICENSE](LICENSE) for details.
 ## Links
 
 - **GitHub**: https://github.com/Elentium/Wire
-- **Wally**: `elentium/wire@0.0.3`
+- **Wally**: `elentium/wire@0.0.4`

@@ -1,3 +1,8 @@
+## 0.0.4:
+- Big reliability improvement
+- `disconnectAll` now also iterates through every node and sets `connected` to false
+- Micro optimizations & code quality improvements
+
 ## 0.0.3:
 - Fixed `disconnectAll` not cleaning `Tail` reference
 - Added `fireSafe` method

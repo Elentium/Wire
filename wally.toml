@@ -1,6 +1,6 @@
 [package]
 name = "elentium/wire"
-version = "0.0.3"
+version = "0.0.4"
 registry = "https://github.com/UpliftGames/wally-index"
 realm = "shared"
 license = "Apache-2.0"

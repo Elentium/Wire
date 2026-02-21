@@ -1,5 +1,5 @@
 --[[
-    Wire V0.0.3 [by IAMNOTULTRA3]
+    Wire V0.0.4 [by IAMNOTULTRA3]
     BindableEvent + BindableFunction implementation library for Roblox
 
 	Recommendations:
@@ -20,7 +20,7 @@
 
 
 	GITHUB: "https://github.com/Elentium/Wire"
-	WALLY: "elentium/wire@0.0.3"
+	WALLY: "elentium/wire@0.0.4"
 ]]
 --!strict
 --!optimize 2
@@ -79,37 +79,46 @@ local coroutineRunning = coroutine.running
 local coroutineYield = coroutine.yield
 local coroutineStatus = coroutine.status
 local coroutineCreate = coroutine.create
-local coroutineResume = coroutine.resume
 local taskSpawn = task.spawn
 
 -- // Functions \\ --
-local function AcquireThreadAndCallHandler(fn: Function<...any, ()>, thread: thread, ...: any): ()
+local function acquireThreadAndCallHandler(fn: Function<...any, ()>, thread: thread, ...: any): ()
 	fn(...)
 	FreeThread = thread
 end
 
-local function RunnerThread(): ()
+local function runnerThread(fn: Function<...any, ()>, thread: thread, ...: any): ()
+	-- inline for even better performance
+	fn(...)
+	FreeThread = thread
 	while true do
-		AcquireThreadAndCallHandler(coroutine.yield())
+		acquireThreadAndCallHandler(coroutineYield())
 	end
 end
 
-local function ConnectionDisconnector(self: WireConnection): ()
+local function connectionDisconnector(self: WireConnection): ()
+	-- connected = false
 	self[5] = false
 
 	local next = self[2]
 	local prev = self[3]
+	-- if next then
 	if next then
 		-- next.prev = prev
 		next[3] = prev
+
+	-- if not next then
 	else
+		-- tail = prev (if no next means we are the tail)
 		SignalTails[self[4]] = prev
 	end
+	-- if prev then
 	if prev then
 		-- prev.next = next
 		prev[2] = next
+	-- if not prev then
 	else
-		-- head = next
+		-- head = next (if no prev means we are the head)
 		SignalHeads[self[4]] = next
 	end
 end
@@ -122,23 +131,32 @@ local function createConnection(entityID: number, callback: Function<...any, ()>
 		[4] = entityID,
 		[5] = true,
 	} :: WireConnection
-	connection.disconnect = ConnectionDisconnector
-
-	local signalHead = SignalHeads[entityID]
+	connection.disconnect = connectionDisconnector
 	local signalTail = SignalTails[entityID]
-
-	if not signalHead then
-		-- head = connection
-		SignalHeads[entityID] = connection
-	end
+	-- if tail then
 	if signalTail then
 		-- tail.next = connection
 		signalTail[2] = connection
 		-- connection.prev = tail
 		connection[3] = signalTail
+	else
+		-- head = connection(if no tail exists means no head exists either)
+		SignalHeads[entityID] = connection
 	end
 	SignalTails[entityID] = connection
 
+	return connection
+end
+
+local function onceConnection(entityID: number, callback: Function<...any, ()>): WireConnection
+	local connection: WireConnection
+	connection = createConnection(entityID, function(...): ()
+		-- check if the connection is still connected
+		if connection[5] then
+			connectionDisconnector(connection)
+		end
+		callback(...)
+	end)
 	return connection
 end
 
@@ -191,14 +209,7 @@ end
 	@param callback: Function<...any, ()> the callback to be called when the signal is fired
 	@returns the new connection
 ]]
-function Wire.once(entityID: number, callback: Function<...any, ()>): WireConnection
-	local connection: WireConnection
-	connection = createConnection(entityID, function(...): ()
-		callback(...)
-		connection:disconnect()
-	end)
-	return connection
-end
+Wire.once = onceConnection
 
 --[[
 	@description creates a new connection to a signal that will run in parallel and be called only once (auto disconnects after signal is fired)
@@ -207,14 +218,11 @@ end
 	@returns the new connection
 ]]
 function Wire.onceParallel(entityID: number, callback: Function<...any, ()>): WireConnection
-	local connection: WireConnection
-	connection = createConnection(entityID, function(...): ()
+	return onceConnection(entityID, function(...): ()
 		desynchronize()
 		callback(...)
 		synchronize()
-		connection:disconnect()
 	end)
-	return connection
 end
 
 --[[
@@ -224,7 +232,7 @@ end
 ]]
 function Wire.await(entityID: number): ...any
 	local co = coroutineRunning()
-	Wire.once(entityID, function(...: any): ()
+	onceConnection(entityID, function(...: any): ()
 		if coroutineStatus(co) == "suspended" then
 			taskSpawn(co, ...)
 		end
@@ -240,11 +248,16 @@ end
 ]]
 function Wire.fire(entityID: number, ...: any): ()
 	local current = SignalHeads[entityID]
+	local tail = SignalTails[entityID]
 	while current do
 		-- if current.connected then
 		if current[5] then
 			-- current.callback(...)
 			current[1](...)
+		end
+		if current == tail then
+			-- exit if current is the tail
+			break
 		end
 		-- current = current.next
 		current = current[2]
@@ -259,17 +272,21 @@ end
 ]]
 function Wire.fireAsync(entityID: number, ...: any): ()
 	local current = SignalHeads[entityID]
+	local tail = SignalTails[entityID]
 	while current do
 		-- if current.connected then
 		if current[5] then
 			local thread = FreeThread :: thread
 			if not thread then
-				thread = coroutineCreate(RunnerThread)
-				coroutineResume(thread :: thread)
+				thread = coroutineCreate(runnerThread)
 			end
 			FreeThread = nil
 			-- THREAD_SPAWN(FreeThread :: thread, current.callback, ...)
 			THREAD_SPAWN(thread, current[1], thread, ...)
+		end
+		if current == tail then
+			-- exit if current is the tail
+			break
 		end
 		-- current = current.next
 		current = current[2]
@@ -284,6 +301,7 @@ end
 ]]
 function Wire.fireSafe(entityID: number, ...: any): ()
 	local current = SignalHeads[entityID]
+	local tail = SignalTails[entityID]
 	while current do
 		-- if current.connected then
 		if current[5] then
@@ -291,6 +309,10 @@ function Wire.fireSafe(entityID: number, ...: any): ()
 			if not success then
 				warn(`Error calling connection callback {entityID}: {err}, traceback: {debug.traceback()}`)
 			end
+		end
+		if current == tail then
+			-- exit if current is the tail
+			break
 		end
 		-- current = current.next
 		current = current[2]
@@ -303,7 +325,16 @@ end
 	@returns nothing
 ]]
 function Wire.disconnectAll(entityID: number): ()
+	local current = SignalHeads[entityID]
+	while current do
+		-- current.connected = false
+		current[5] = false
+		-- current = current.next
+		current = current[2]
+	end
+	-- head = nil
 	SignalHeads[entityID] = nil
+	-- tail = nil
 	SignalTails[entityID] = nil
 end
 
